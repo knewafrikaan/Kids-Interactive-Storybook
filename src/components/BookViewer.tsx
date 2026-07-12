@@ -6,15 +6,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Volume2, VolumeX, ArrowLeft, ArrowRight, BookOpen, Star, Sparkles, Smile, RefreshCw } from 'lucide-react';
 import { Story, StoryPage, VocabularyWord } from '../types';
-import { playSound, playFanfareSound, playBounceSound, playSparkleSound } from '../lib/audioEffects';
+import { playSound, playFanfareSound, playBounceSound, playSparkleSound, setNarrationActive } from '../lib/audioEffects';
 
 interface BookViewerProps {
   story: Story;
   onBackToLibrary: () => void;
   onUnlockAchievement: (id: string) => void;
+  autoReadEnabled?: boolean;
 }
 
-export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement }: BookViewerProps) {
+export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement, autoReadEnabled }: BookViewerProps) {
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [activeWordIndex, setActiveWordIndex] = useState<number | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -29,20 +30,31 @@ export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement
   // Tokenize page text into words for highlighting
   const words = currentPage.text.split(' ');
 
-  // Reset page states when switching pages
+  // Reset page states when switching pages and trigger auto-read
   useEffect(() => {
     stopReading();
     setSelectedWord(null);
     setSelectedChoiceIndex(null);
     setChoiceFeedback(null);
     onUnlockAchievement('first_page');
-  }, [currentPageIndex]);
+
+    if (autoReadEnabled) {
+      const timer = setTimeout(() => {
+        startReading();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [currentPageIndex, story.id, autoReadEnabled]);
 
   // Clean up speech on unmount
   useEffect(() => {
     return () => {
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
+      try {
+        if (window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (err) {
+        console.warn("Could not cancel speech on unmount:", err);
       }
     };
   }, []);
@@ -69,7 +81,11 @@ export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement
       return;
     }
 
-    window.speechSynthesis.cancel(); // Stop any current speech
+    try {
+      window.speechSynthesis.cancel(); // Stop any current speech
+    } catch (err) {
+      console.warn("Speech Synthesis cancel failed:", err);
+    }
     
     // Clean up highlighted word
     setActiveWordIndex(null);
@@ -92,22 +108,26 @@ export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement
     utterance.onstart = () => {
       setIsSpeaking(true);
       setIsPaused(false);
+      setNarrationActive(true);
     };
 
     utterance.onpause = () => {
       setIsSpeaking(false);
       setIsPaused(true);
+      setNarrationActive(false);
     };
 
     utterance.onresume = () => {
       setIsSpeaking(true);
       setIsPaused(false);
+      setNarrationActive(true);
     };
 
     utterance.onend = () => {
       setIsSpeaking(false);
       setIsPaused(false);
       setActiveWordIndex(null);
+      setNarrationActive(false);
     };
 
     // Magical word-by-word boundary tracking
@@ -126,35 +146,58 @@ export default function BookViewer({ story, onBackToLibrary, onUnlockAchievement
     };
 
     utterance.onerror = (e) => {
-      console.error("Speech Synthesis Error", e);
+      // Standard SpeechSynthesis cancels or page navigations trigger 'interrupted' or 'canceled'
+      if (e.error === 'interrupted' || e.error === 'canceled') {
+        return;
+      }
+      console.warn("Speech Synthesis status:", e.error || "unknown error");
       setIsSpeaking(false);
       setIsPaused(false);
+      setNarrationActive(false);
     };
 
-    window.speechSynthesis.speak(utterance);
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.warn("Speech Synthesis speak failed, likely blocked by browser/iframe policy:", err);
+      setIsSpeaking(false);
+      setIsPaused(false);
+      setNarrationActive(false);
+    }
   };
 
   const pauseReading = () => {
-    if (window.speechSynthesis) {
-      if (isSpeaking) {
-        window.speechSynthesis.pause();
-        setIsSpeaking(false);
-        setIsPaused(true);
-      } else if (isPaused) {
-        window.speechSynthesis.resume();
-        setIsSpeaking(true);
-        setIsPaused(false);
+    try {
+      if (window.speechSynthesis) {
+        if (isSpeaking) {
+          window.speechSynthesis.pause();
+          setIsSpeaking(false);
+          setIsPaused(true);
+          setNarrationActive(false);
+        } else if (isPaused) {
+          window.speechSynthesis.resume();
+          setIsSpeaking(true);
+          setIsPaused(false);
+          setNarrationActive(true);
+        }
       }
+    } catch (err) {
+      console.warn("Speech Synthesis pause/resume failed:", err);
     }
   };
 
   const stopReading = () => {
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setActiveWordIndex(null);
+    try {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (err) {
+      console.warn("Speech Synthesis cancel in stopReading failed:", err);
     }
+    setIsSpeaking(false);
+    setIsPaused(false);
+    setActiveWordIndex(null);
+    setNarrationActive(false);
   };
 
   const handleNextPage = () => {

@@ -4,6 +4,31 @@
  */
 
 let audioCtx: AudioContext | null = null;
+let jingleIntervalId: any = null;
+let jingleStep = 0;
+let jingleGainNode: GainNode | null = null;
+let isJinglePlaying = false;
+let isNarrationMuted = false;
+
+// Soft, soothing, and comforting African pentatonic Kalimba loop
+const PENTATONIC_MELODY = [
+  329.63, // E4
+  392.00, // G4
+  440.00, // A4
+  523.25, // C5
+  587.33, // D5
+  523.25, // C5
+  440.00, // A4
+  392.00, // G4
+  329.63, // E4
+  293.66, // D4
+  329.63, // E4
+  392.00, // G4
+  440.00, // A4
+  523.25, // C5
+  392.00, // G4
+  329.63  // E4
+];
 
 function getAudioContext(): AudioContext {
   if (!audioCtx) {
@@ -13,6 +38,106 @@ function getAudioContext(): AudioContext {
     audioCtx.resume();
   }
   return audioCtx;
+}
+
+export function startBackgroundJingle() {
+  if (isJinglePlaying) return;
+  try {
+    const ctx = getAudioContext();
+    if (!jingleGainNode) {
+      jingleGainNode = ctx.createGain();
+      jingleGainNode.connect(ctx.destination);
+    }
+    
+    // Very quiet background volume so it doesn't distract the child
+    jingleGainNode.gain.setValueAtTime(isNarrationMuted ? 0 : 0.015, ctx.currentTime);
+    isJinglePlaying = true;
+    jingleStep = 0;
+
+    const playStep = () => {
+      if (!isJinglePlaying) return;
+      try {
+        const now = ctx.currentTime;
+        const freq = PENTATONIC_MELODY[jingleStep % PENTATONIC_MELODY.length];
+        
+        // Every 4th beat, play a light root harmony note an octave lower
+        const playHarmony = jingleStep % 4 === 0;
+        const harmonyFreq = PENTATONIC_MELODY[(jingleStep / 4) % PENTATONIC_MELODY.length] / 2;
+
+        // Create a warm Kalimba-like plucking sound (triangle wave with fast decay)
+        const osc = ctx.createOscillator();
+        const oscGain = ctx.createGain();
+        
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        
+        // Fast plucking attack and decay
+        oscGain.gain.setValueAtTime(0, now);
+        oscGain.gain.linearRampToValueAtTime(0.06, now + 0.01);
+        oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+        
+        osc.connect(oscGain);
+        if (jingleGainNode) {
+          oscGain.connect(jingleGainNode);
+        }
+        
+        osc.start(now);
+        osc.stop(now + 0.4);
+
+        if (playHarmony) {
+          const hOsc = ctx.createOscillator();
+          const hGain = ctx.createGain();
+          
+          hOsc.type = 'sine';
+          hOsc.frequency.setValueAtTime(harmonyFreq, now);
+          
+          hGain.gain.setValueAtTime(0, now);
+          hGain.gain.linearRampToValueAtTime(0.04, now + 0.02);
+          hGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+          
+          hOsc.connect(hGain);
+          if (jingleGainNode) {
+            hGain.connect(jingleGainNode);
+          }
+          hOsc.start(now);
+          hOsc.stop(now + 0.6);
+        }
+        
+        jingleStep++;
+      } catch (err) {
+        console.warn("Error playing jingle step:", err);
+      }
+    };
+
+    // Run the background jingle loop at a steady, calming heartbeat pace (480ms per note)
+    jingleIntervalId = setInterval(playStep, 480);
+  } catch (e) {
+    console.warn("Could not start background jingle:", e);
+  }
+}
+
+export function stopBackgroundJingle() {
+  isJinglePlaying = false;
+  if (jingleIntervalId) {
+    clearInterval(jingleIntervalId);
+    jingleIntervalId = null;
+  }
+}
+
+export function setNarrationActive(active: boolean) {
+  isNarrationMuted = active;
+  if (jingleGainNode) {
+    try {
+      const ctx = getAudioContext();
+      const now = ctx.currentTime;
+      // Smooth 0.2s fade-out or fade-in transition
+      jingleGainNode.gain.cancelScheduledValues(now);
+      jingleGainNode.gain.setValueAtTime(jingleGainNode.gain.value, now);
+      jingleGainNode.gain.linearRampToValueAtTime(active ? 0 : 0.015, now + 0.2);
+    } catch (e) {
+      console.warn("Could not adjust jingle gain:", e);
+    }
+  }
 }
 
 export function playSparkleSound() {
