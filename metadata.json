@@ -1,0 +1,6 @@
+{
+  "name": "Interactive Children's Storybook",
+  "description": "Generate and read-aloud children-friendly stories with interactive elements, click-to-play vocabulary words, quiz questions, choices, and a canvas drawing board.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
